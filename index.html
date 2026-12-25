@@ -497,6 +497,22 @@ try {
   #reader.rich .hljs-deletion, #reader.rich .hljs-meta { color: var(--muted); }
   #reader.rich .hljs-emphasis { font-style: italic; }
   #reader.rich .hljs-strong { font-weight: 700; }
+  /* Mermaid diagrams. A wide one scrolls inside its own box once shrinking
+     it any further would make its labels unreadable (see drawDiagrams). */
+  #reader.rich .diagram {
+    margin: 1.2em 0; padding: 14px; overflow-x: auto;
+    border: 1px solid var(--line); border-radius: 10px;
+  }
+  #reader.rich .diagram svg { display: block; width: 100%; height: auto; margin: 0 auto; }
+  #reader.rich .diagram p { margin: 0; }
+  #reader.rich .diagram foreignObject { overflow: visible; }
+  #reader.rich .diagram .w.active { color: var(--word-ink); }
+  /* Labels drawn as SVG text have no background to paint, so the word is
+     marked by colour and an underline instead. */
+  #reader.rich .diagram tspan.w.active {
+    fill: var(--accent) !important;
+    text-decoration: underline;
+  }
   #reader.rich img {
     display: block; max-width: 100%; height: auto;
     border-radius: 10px; margin: 1.2em 0;
@@ -1887,14 +1903,202 @@ function loadHighlightJs() {
   return loadScriptOnce(HLJS_URL, "hljs", "highlight.js");
 }
 
+const MERMAID_URL = "https://cdnjs.cloudflare.com/ajax/libs/mermaid/11.17.2/mermaid.min.js";
+
+/** Fetched only the first time a document contains a ```mermaid block. */
+function loadMermaid() {
+  return loadScriptOnce(MERMAID_URL, "mermaid", "mermaid");
+}
+
+// A diagram shrinks to fit the page down to this share of its natural
+// width; past that it scrolls sideways instead.
+const DIAGRAM_MIN_SCALE = 0.6;
+const DIAGRAM_MIN_DRAW_WIDTH = 600;
+let diagramCount = 0;
+// svg -> the Mermaid source it was drawn from, for redrawing on a theme change.
+const diagramSources = new WeakMap();
+// svg -> its label elements in the order they are read aloud.
+const diagramLabels = new WeakMap();
+
+/** "#rrggbb" blended `amount` (0 to 1) of the way from `base` to `tint`. */
+function mixHex(base, tint, amount) {
+  const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const to = channels(tint);
+  return "#" + channels(base).map((v, i) => Math.round(v + (to[i] - v) * amount).toString(16).padStart(2, "0")).join("");
+}
+
+// Pie slices, mind-map branches and timeline sections: Mermaid numbers up to
+// 12 of them. The tint stays light enough for the theme's text to read on it.
+const DIAGRAM_SERIES = ["--accent", "--syn-string", "--syn-keyword", "--syn-number", "--syn-title"];
+const DIAGRAM_SERIES_MAX = 12;
+const DIAGRAM_TINT = 0.35;
+
+/** Mermaid computes shades from these, so they have to be real colours
+ *  rather than var() references. */
+function diagramTheme() {
+  const css = getComputedStyle(document.documentElement);
+  const token = (name) => css.getPropertyValue(name).trim();
+  const text = token("--text");
+  const series = {};
+  for (let i = 0; i < DIAGRAM_SERIES_MAX; i++) {
+    const colour = mixHex(token("--paper"), token(DIAGRAM_SERIES[i % DIAGRAM_SERIES.length]), DIAGRAM_TINT);
+    series[`pie${i + 1}`] = series[`cScale${i}`] = series[`git${i}`] = colour;
+    series[`cScaleLabel${i}`] = series[`gitBranchLabel${i}`] = text;
+  }
+  return {
+    ...series,
+    pieOpacity: "1", pieStrokeColor: token("--paper"), pieOuterStrokeColor: token("--line"),
+    clusterBorder: token("--muted"), rowOdd: token("--paper"), rowEven: token("--chip"),
+    darkMode: !LIGHT_THEMES.includes(document.documentElement.dataset.theme),
+    background: token("--paper"),
+    primaryColor: token("--chip"), primaryTextColor: text, primaryBorderColor: token("--accent"),
+    secondaryColor: token("--sentence"), secondaryTextColor: text,
+    tertiaryColor: token("--paper"), tertiaryTextColor: text, tertiaryBorderColor: token("--line"),
+    lineColor: token("--muted"), textColor: text, edgeLabelBackground: token("--paper"),
+    noteBkgColor: token("--sentence"), noteTextColor: text, noteBorderColor: token("--muted"),
+    fontFamily: FONT_STACKS.sans,
+  };
+}
+
+/** Draws one diagram and hands the live <svg> to `use` while it is still
+ *  laid out off screen, the only time its labels can be measured. Throws on
+ *  a syntax error, leaving nothing behind in the page. */
+async function withDrawnDiagram(source, id, use) {
+  const mermaid = await loadMermaid();
+  mermaid.initialize({
+    startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true,
+    theme: "base", themeVariables: diagramTheme(), sequence: { mirrorActors: false },
+  });
+  const stage = document.createElement("div");
+  const width = Math.max(DIAGRAM_MIN_DRAW_WIDTH, el.reader.clientWidth || 0);
+  stage.style.cssText = `position:absolute;left:-99999px;top:0;width:${width}px;visibility:hidden`;
+  document.body.appendChild(stage);
+  try {
+    const { svg } = await mermaid.render(id, source, stage);
+    stage.innerHTML = svg;   // already sanitised by Mermaid ("strict")
+    return use(stage.querySelector("svg"));
+  } finally {
+    stage.remove();
+  }
+}
+
+/** Sorts label boxes ({left, right, top, bottom}) the way a person reads the
+ *  diagram: rows from the top, or columns for a left-to-right flowchart.
+ *  Boxes that overlap along the main axis share a row or column. A box marked
+ *  `leading` (a group's title, with the group's own bounds) comes before
+ *  everything inside it. */
+function diagramReadingOrder(boxes, source) {
+  const direction = (source.match(/^[ \t]*(?:graph|flowchart(?:-elk)?)[ \t]+(TB|TD|BT|LR|RL)\b/m) || [])[1] || "TB";
+  const sideways = direction === "LR" || direction === "RL";
+  const sign = direction === "RL" || direction === "BT" ? -1 : 1;
+  const main = (b) => {
+    const [near, far] = sideways ? [b.left, b.right] : [b.top, b.bottom];
+    return b.leading ? (sign > 0 ? near : far) : (near + far) / 2;
+  };
+  const cross = (b) => (sideways ? b.top : b.left);
+  const half = (b) => (b.leading ? 0 : (sideways ? b.right - b.left : b.bottom - b.top) / 2);
+
+  const sorted = boxes.map((box, index) => ({ box, index })).sort((a, b) => sign * (main(a.box) - main(b.box)));
+  const bands = [];
+  for (const item of sorted) {
+    const band = bands[bands.length - 1];
+    const first = band?.[0].box;
+    if (first && Math.abs(main(item.box) - main(first)) < Math.min(half(first), half(item.box))) band.push(item);
+    else bands.push([item]);
+  }
+  return bands.flatMap((band) => band.sort((a, b) => cross(a.box) - cross(b.box) || a.index - b.index)).map((item) => item.index);
+}
+
+/** The label elements of a laid-out diagram, in reading order. The lines of
+ *  one box (a class and its members) stay together; axis ticks are skipped. */
+function findDiagramLabels(svg, source) {
+  const groups = new Map();
+  for (const label of svg.querySelectorAll("foreignObject, text")) {
+    if (!label.textContent.trim() || label.closest("defs, .tick")) continue;
+    const owner = label.closest(".node") || label;
+    if (!groups.has(owner)) groups.set(owner, []);
+    groups.get(owner).push(label);
+  }
+  const owners = [...groups.keys()];
+  const boxes = owners.map((owner) => {
+    const group = owner.closest(".cluster");
+    const { left, right, top, bottom } = (group || owner).getBoundingClientRect();
+    return { left, right, top, bottom, leading: !!group };
+  });
+  const order = diagramReadingOrder(boxes, source);
+  return order.flatMap((i) => groups.get(owners[i]));
+}
+
+/** Replaces every ```mermaid block in `root` with the diagram it describes.
+ *  One that will not draw (a syntax error, or no network for the library)
+ *  stays as the code block it already is. */
+async function drawDiagrams(root) {
+  for (const code of root.querySelectorAll("pre > code.language-mermaid")) {
+    const source = code.textContent;
+    try {
+      const svg = await withDrawnDiagram(source, `wb-diagram-${++diagramCount}`, (drawn) => {
+        diagramLabels.set(drawn, findDiagramLabels(drawn, source));
+        return drawn;
+      });
+      const width = svg.viewBox.baseVal?.width || 0;
+      if (width) {
+        svg.style.maxWidth = `${width}px`;
+        svg.style.minWidth = `${Math.round(width * DIAGRAM_MIN_SCALE)}px`;
+      }
+      for (const link of svg.querySelectorAll("a")) {
+        link.setAttribute("target", "_blank");
+        link.setAttribute("rel", "noopener noreferrer");
+      }
+      diagramSources.set(svg, source);
+      const box = document.createElement("div");
+      box.className = "diagram";
+      box.appendChild(svg);
+      code.parentNode.replaceWith(box);
+    } catch (error) {
+      console.warn("Mermaid diagram left as code:", error);
+    }
+  }
+}
+
+/** Recolours the diagrams on screen after a theme change. Each is drawn
+ *  again and only its colours are copied over, so the word spans being
+ *  read and highlighted stay the same elements. */
+async function recolourDiagrams() {
+  const theme = document.documentElement.dataset.theme;
+  const parts = (svg) => [...svg.querySelectorAll("*")].filter((node) => !node.classList.contains("w"));
+  for (const svg of el.reader.querySelectorAll(".diagram > svg")) {
+    const source = diagramSources.get(svg);
+    if (!source) continue;
+    // Mermaid removes any element already using the id it is given.
+    const draftId = `${svg.id}-draft`;
+    try {
+      await withDrawnDiagram(source, draftId, (draft) => {
+        if (document.documentElement.dataset.theme !== theme) return;
+        const from = parts(draft), to = parts(svg);
+        if (from.length !== to.length) return;
+        from.forEach((node, i) => {
+          if (node.tagName === "style") to[i].textContent = node.textContent.replaceAll(draftId, svg.id);
+          for (const name of ["fill", "stroke", "style"]) {
+            if (node.hasAttribute(name)) to[i].setAttribute(name, node.getAttribute(name).replaceAll(draftId, svg.id));
+          }
+        });
+      });
+    } catch (error) {
+      console.warn("Mermaid diagram kept its old colours:", error);
+    }
+  }
+}
+
 /** Highlights every fenced code block in `root` that named a real language
  *  (```js, not a bare ```), in place — called after sanitizeHtmlDoc has
  *  already produced the tree and before buildFromDom tokenizes it, so the
  *  <span class="hljs-*"> wrappers highlight.js adds get word-spans nested
  *  inside them by the exact same walk that already handles <strong>/<em>,
- *  no changes needed there. A no-op, network-free, if nothing in the
+ *  no changes needed there. Mermaid blocks are drawn first, since they are
+ *  diagrams rather than code. A no-op, network-free, if nothing in the
  *  document is actually tagged with a language. */
 async function highlightCodeBlocks(root) {
+  await drawDiagrams(root);
   const blocks = [...root.querySelectorAll("pre > code[class^='language-']")];
   if (!blocks.length) return;
   const hljs = await loadHighlightJs();
@@ -1983,6 +2187,8 @@ const UNSPOKEN_TAGS = new Set([]);
 // ("Col ACol B"), but a paragraph break between every cell is too much.
 const CELL_TAGS = new Set(["TD", "TH"]);
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
 function buildFromDom(root) {
   const tokens = [];
   const spans = [];
@@ -2034,6 +2240,7 @@ function buildFromDom(root) {
 
       const base = spoken.length;
       const frag = document.createDocumentFragment();
+      const inSvgText = node.parentNode.namespaceURI === SVG_NS;
       let cursor = 0;
       let m;
 
@@ -2042,8 +2249,8 @@ function buildFromDom(root) {
         if (m.index > cursor) {
           frag.appendChild(document.createTextNode(text.slice(cursor, m.index)));
         }
-        const span = document.createElement("span");
-        span.className = "w";
+        const span = inSvgText ? document.createElementNS(SVG_NS, "tspan") : document.createElement("span");
+        span.setAttribute("class", "w");
         span.dataset.i = String(tokens.length);
         span.textContent = m[0];
         tokens.push({
@@ -2068,6 +2275,16 @@ function buildFromDom(root) {
     if (node.nodeType !== Node.ELEMENT_NODE) return;
 
     if (UNSPOKEN_TAGS.has(node.tagName)) { endBlock(); return; }
+
+    // A diagram is read label by label, each its own phrase. Its element
+    // order is Mermaid's drawing order, not the order a person would read.
+    const labels = diagramLabels.get(node);
+    if (labels) {
+      for (const label of labels) { walk(label, false); endBlock(); }
+      return;
+    }
+    // Each line of a multi-line SVG label is a positioned <tspan>.
+    if (node.tagName === "tspan" && node.hasAttribute("x") && spoken && !/\s$/.test(spoken)) spoken += " ";
 
     // A <br> (now emitted by marked's breaks:true for a single source
     // newline — see markdownToDom) stays in the live DOM untouched, so the
@@ -3387,6 +3604,7 @@ const systemLightQuery = matchMedia("(prefers-color-scheme: light)");
 function applyPrefs() {
   const root = document.documentElement;
   const theme = resolveTheme(prefs.theme, systemLightQuery.matches);
+  const themeChanged = root.dataset.theme !== theme;
   root.dataset.theme = theme;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_BAR_COLORS[theme]);
   tellNativeShellBarStyle(LIGHT_THEMES.includes(theme));
@@ -3398,6 +3616,7 @@ function applyPrefs() {
   root.classList.toggle("focus-mode", prefs.focus);
   syncSettingsPanel();
   layoutOutline();
+  if (themeChanged) recolourDiagrams();
 }
 
 /** The Android shell owns the status-bar icon colour; the browser has no equivalent. */
@@ -4424,10 +4643,13 @@ function tsvBlocksToMarkdownTables(raw) {
   };
 
   const out = [];
+  let inFence = false;
   let i = 0;
   while (i < lines.length) {
+    // Tabs inside a fenced block are indentation, not columns.
+    if (/^[ \t]*(```|~~~)/.test(lines[i])) inFence = !inFence;
     const c = cols(lines[i]);
-    if (c >= 2) {
+    if (c >= 2 && !inFence) {
       // A copied table commonly keeps a blank line between its header row
       // and its body, the way the source app visually separated them —
       // without checking for it, that header line reads as plain text on
@@ -5519,6 +5741,7 @@ async function articleFromJinaMarkdown(url) {
   const title = (raw.match(/^Title:\s*(.+)$/m) || [])[1]?.trim() || "";
   const trimmed = trimLeadingBoilerplate(body);
   const tree = await markdownToDom(trimmed === body || !title ? trimmed : `# ${title}\n\n${trimmed}`);
+  await drawDiagrams(tree);
   return { title, tree, text: tree.textContent };
 }
 

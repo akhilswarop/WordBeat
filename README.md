@@ -110,6 +110,12 @@ before word-spans are threaded through it for highlighting, so headings,
 emphasis, lists, tables, and images survive into the reader instead of being
 flattened to text.
 
+A fenced ` ```mermaid ` block is drawn as a diagram with
+[Mermaid](https://mermaid.js.org/), loaded from a CDN on first use only. The
+voice reads its labels in the order they appear on the page, highlighting each
+word inside the diagram, rather than reading the source. A block that doesn't
+parse, or that can't load the library offline, stays as code.
+
 `.pdf` uses [pdf.js](https://mozilla.github.io/pdf.js/), loaded from a CDN on
 first use only. PDFs store glyphs at
 coordinates rather than sentences, so fragments are reassembled into lines by

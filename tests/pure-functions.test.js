@@ -524,3 +524,47 @@ describe("WebSpeechEngine voice failures", () => {
     assert.equal(failure, null);
   });
 });
+
+describe("diagramReadingOrder", () => {
+  const box = (left, top, width = 60, height = 20) => ({ left, top, right: left + width, bottom: top + height });
+
+  it("reads a top-down diagram row by row, left to right", () => {
+    // Mermaid emits edge labels first: No, Yes, then Start, Right box, Left box.
+    const boxes = [box(200, 50), box(0, 52), box(100, 0), box(200, 100), box(0, 100)];
+    assert.deepEqual(plain(app.diagramReadingOrder(boxes, "graph TD\nA-->B")), [2, 1, 0, 4, 3]);
+  });
+
+  it("reads a left-to-right flowchart column by column", () => {
+    const boxes = [box(200, 0), box(200, 100), box(0, 50)];
+    assert.deepEqual(plain(app.diagramReadingOrder(boxes, "%% note\n  flowchart LR\nA-->B")), [2, 0, 1]);
+  });
+
+  it("follows the arrows when the flow is reversed", () => {
+    assert.deepEqual(plain(app.diagramReadingOrder([box(0, 0), box(200, 0)], "graph RL\nA-->B")), [1, 0]);
+    assert.deepEqual(plain(app.diagramReadingOrder([box(0, 0), box(0, 100)], "graph BT\nA-->B")), [1, 0]);
+  });
+
+  it("reads a group's title before its contents, in either direction", () => {
+    const group = { left: 0, top: 0, right: 300, bottom: 100, leading: true };
+    assert.deepEqual(plain(app.diagramReadingOrder([box(20, 40), group, box(200, 40)], "graph LR")), [1, 0, 2]);
+    assert.deepEqual(plain(app.diagramReadingOrder([box(20, 40), group, box(200, 40)], "graph RL")), [1, 2, 0]);
+  });
+});
+
+describe("mixHex", () => {
+  it("blends between two colours", () => {
+    assert.equal(app.mixHex("#000000", "#ffffff", 0.5), "#808080");
+    assert.equal(app.mixHex("#102030", "#ffffff", 0), "#102030");
+  });
+});
+
+describe("tsvBlocksToMarkdownTables", () => {
+  it("leaves tab-indented lines inside a fence alone", () => {
+    const src = "```mermaid\ngraph TD\n\tA --> B\n\tB --> C\n```";
+    assert.equal(app.tsvBlocksToMarkdownTables(src), src);
+  });
+
+  it("still converts a bare tab-separated table", () => {
+    assert.match(app.tsvBlocksToMarkdownTables("a\tb\n1\t2"), /\| a \| b \|/);
+  });
+});
