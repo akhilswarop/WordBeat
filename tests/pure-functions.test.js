@@ -568,3 +568,23 @@ describe("tsvBlocksToMarkdownTables", () => {
     assert.match(app.tsvBlocksToMarkdownTables("a\tb\n1\t2"), /\| a \| b \|/);
   });
 });
+
+describe("looksLikeMermaid", () => {
+  it("recognises diagrams by their first line", () => {
+    for (const code of [
+      'flowchart LR\n    A["Tallinn"] --> B["Invert everyone"]',
+      "graph TD;\nA-->B",
+      "sequenceDiagram\n  A->>B: Hi",
+      "pie title Pets\n  \"Dogs\" : 1",
+      "%%{init: {'theme':'dark'}}%%\n\n%% note\nstateDiagram-v2\n  [*] --> Idle",
+      "---\ntitle: Trip\n---\ngantt\n  title Plan",
+    ]) assert.equal(app.looksLikeMermaid(code), true, code);
+  });
+
+  it("leaves other code and plain text alone", () => {
+    for (const code of [
+      "graph TD", "graph = {}\nprint(graph)", "pie = 3\nprint(pie)", "journey through time\nmore words",
+      "const a = 1;\nflowchart LR", "timeline.push(x)\ny", "",
+    ]) assert.equal(app.looksLikeMermaid(code), false, code);
+  });
+});
