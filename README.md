@@ -115,7 +115,11 @@ diagram, is drawn as a diagram with
 [Mermaid](https://mermaid.js.org/), loaded from a CDN on first use only. The
 voice reads its labels in the order they appear on the page, highlighting each
 word inside the diagram, rather than reading the source. A block that doesn't
-parse, or that can't load the library offline, stays as code.
+parse, or that can't load the library offline, stays as code. The button under a
+diagram opens it full screen, with zoom.
+
+Drag either edge of the page to change how wide it is; double-click an edge to
+go back to the default.
 
 `.pdf` uses [pdf.js](https://mozilla.github.io/pdf.js/), loaded from a CDN on
 first use only. PDFs store glyphs at

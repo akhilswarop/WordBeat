@@ -588,3 +588,17 @@ describe("looksLikeMermaid", () => {
     ]) assert.equal(app.looksLikeMermaid(code), false, code);
   });
 });
+
+describe("page width", () => {
+  it("keeps a width set by dragging, within limits", () => {
+    assert.equal(app.normalizePrefs({ width: 47.26 }).width, 47.3);
+    assert.equal(app.normalizePrefs({ width: 2 }).width, 14);
+    assert.equal(app.normalizePrefs({ width: 9999 }).width, 160);
+    assert.equal(app.normalizePrefs({ width: NaN }).width, "medium");
+  });
+
+  it("resolves both named and dragged widths", () => {
+    assert.equal(app.measureEm("wide"), 36);
+    assert.equal(app.measureEm(47.3), 47.3);
+  });
+});

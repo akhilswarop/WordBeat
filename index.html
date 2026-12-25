@@ -414,12 +414,34 @@ try {
   main { padding: 24px clamp(12px, 3vw, 28px) calc(var(--player-h, 150px) + 40px + var(--safe-bottom)); }
 
   .paper {
+    position: relative;
     max-width: var(--measure); margin: 0 auto;
     background: var(--paper);
     border-radius: 16px;
     box-shadow: var(--shadow-sm);
     padding: clamp(30px, 4.5vw, 52px) clamp(22px, 4vw, 60px) clamp(38px, 5vw, 64px);
   }
+
+  /* Drag either edge of the page to change its width. The bar stays in view
+     while the page scrolls past. */
+  .page-edge {
+    position: absolute; top: 0; bottom: 0; width: 16px;
+    cursor: ew-resize; touch-action: none; user-select: none;
+  }
+  .page-edge.left { left: -8px; }
+  .page-edge.right { right: -8px; }
+  .page-edge::before {
+    content: ""; position: sticky; display: block;
+    top: calc(50dvh - 24px); width: 4px; height: 48px; margin: 0 auto;
+    border-radius: 2px; background: var(--muted); opacity: .45;
+  }
+  .page-edge:hover::before, .page-edge:focus-visible::before, .paper.resizing .page-edge::before {
+    background: var(--accent); opacity: 1;
+  }
+  .page-edge:focus-visible { outline: none; }
+  .paper.resizing { user-select: none; }
+  /* PDF pages are drawn once, at the width the column had when opened. */
+  .paper.welcome-mode .page-edge, .paper.fetching .page-edge, .paper:has(.pdf-pages) .page-edge { display: none; }
 
   #reader {
     font-family: var(--reader-font);
@@ -500,10 +522,47 @@ try {
   /* Mermaid diagrams. A wide one scrolls inside its own box once shrinking
      it any further would make its labels unreadable (see drawDiagrams). */
   #reader.rich .diagram {
-    margin: 1.2em 0; padding: 14px; overflow-x: auto;
+    position: relative; margin: 1.2em 0;
     border: 1px solid var(--line); border-radius: 10px;
   }
-  #reader.rich .diagram svg { display: block; width: 100%; height: auto; margin: 0 auto; }
+  .diagram-view {
+    padding: 14px; overflow-x: auto;
+    scrollbar-width: thin; scrollbar-color: var(--muted) transparent;
+  }
+  .diagram-tools { display: flex; gap: 6px; padding: 0 8px 8px; }
+  .diagram-tools button {
+    display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+    appearance: none; border: 0; border-radius: 8px;
+    background: none; color: var(--muted); cursor: pointer;
+  }
+  .diagram-tools button:hover { background: var(--chip); color: var(--text); }
+  .diagram-tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .diagram-tools svg { width: 18px; height: 18px; }
+  @media (pointer: coarse) { .diagram-tools button { width: 44px; height: 44px; } }
+  .diagram:not(.full) .diagram-zoom, .diagram.full .icon-open, .diagram:not(.full) .icon-close { display: none; }
+
+  /* Full screen. The same elements, so reading and highlighting carry on. */
+  #reader.rich .diagram.full {
+    position: fixed; inset: 0; z-index: 90; margin: 0;
+    display: flex; flex-direction: column;
+    border: 0; border-radius: 0; background: var(--paper);
+    padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  }
+  .diagram.full .diagram-view {
+    flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+    display: grid; place-content: safe center;
+  }
+  /* The whole diagram fits the screen, unless its labels would be too small
+     to read or it would be blown up past twice its size; then zoom. */
+  #reader.rich .diagram.full .diagram-view > svg {
+    min-width: 0 !important; max-width: none !important;
+    width: calc(var(--zoom, 1) * clamp(
+      var(--natural) * .6,
+      min(100vw - 40px, (100dvh - 100px - var(--safe-top) - var(--safe-bottom)) * var(--ratio)),
+      var(--natural) * 2));
+  }
+  :root:has(.diagram.full) { overflow: hidden; }
+  #reader.rich .diagram-view > svg { display: block; width: 100%; height: auto; margin: 0 auto; }
   #reader.rich .diagram p { margin: 0; }
   #reader.rich .diagram foreignObject { overflow: visible; }
   /* A node can set its own fill and text colour. Its words keep that colour
@@ -1089,6 +1148,7 @@ try {
   }
 
   @media (max-width: 640px) {
+    .page-edge { display: none; }   /* the page already fills the screen */
     main { padding: 0 0 calc(var(--player-h, 150px) + 40px + var(--safe-bottom)); }
     .paper {
       max-width: none;
@@ -1318,6 +1378,9 @@ try {
       <div class="sk-line"></div><div class="sk-line"></div><div class="sk-line"></div><div class="sk-line short"></div>
     </div>
     <div id="reader"></div>
+    <div class="page-edge left" aria-hidden="true"></div>
+    <div class="page-edge right" id="pageEdge" role="separator" aria-orientation="vertical" tabindex="0"
+         aria-label="Page width" title="Drag to change the page width, double-click to reset"></div>
   </article>
 </main>
 
@@ -1772,7 +1835,7 @@ class Renderer {
     const r = span.getBoundingClientRect();
     const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const behavior = reduceMotion ? "auto" : "smooth";
-    this._followInDiagram(span, r, behavior);
+    if (this._followInDiagram(span, r, behavior)) return;
     const top = window.innerHeight * 0.25;
     // The lower edge stops above the player, however tall it currently is.
     const dock = document.querySelector(".player");
@@ -1792,14 +1855,23 @@ class Renderer {
     }
   }
 
-  /** A diagram wider than the page is read across its whole width, so its
-   *  box scrolls sideways when the word is outside the visible part. */
+  /** Scrolls a diagram's own view when the word is outside the visible part.
+   *  Returns whether the diagram is full screen, where there is no page
+   *  behind it to scroll. */
   _followInDiagram(span, r, behavior) {
-    const box = span.closest(".diagram");
-    if (!box) return;
+    const box = span.closest(".diagram-view");
+    if (!box) return false;
     const view = box.getBoundingClientRect();
-    if (r.left >= view.left && r.right <= view.right) return;
-    box.scrollTo({ left: box.scrollLeft + r.left + r.width / 2 - (view.left + view.right) / 2, behavior });
+    const full = box.parentNode.classList.contains("full");
+    const outside = r.left < view.left || r.right > view.right || (full && (r.top < view.top || r.bottom > view.bottom));
+    if (outside) {
+      box.scrollTo({
+        left: box.scrollLeft + r.left + r.width / 2 - (view.left + view.right) / 2,
+        top: full ? box.scrollTop + r.top + r.height / 2 - (view.top + view.bottom) / 2 : 0,
+        behavior,
+      });
+    }
+    return full;
   }
 
   /** Soft band over the sentence being spoken. Only the edges of the range
@@ -2071,6 +2143,79 @@ function findMermaidBlocks(root) {
   });
 }
 
+const DIAGRAM_ZOOM_STEP = 1.25;
+const DIAGRAM_ZOOM_MIN = 0.5;
+const DIAGRAM_ZOOM_MAX = 6;
+
+function diagramButton(label, className, paths) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.innerHTML = Object.entries(paths).map(([name, d]) =>
+    `<svg class="${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`).join("");
+  return button;
+}
+
+/** The frame around a drawn diagram: a view that scrolls, and under it the
+ *  button that opens it full screen. */
+function diagramBox(svg) {
+  const { width, height } = svg.viewBox.baseVal;
+  const box = document.createElement("div");
+  box.className = "diagram";
+  box.style.setProperty("--natural", `${width}px`);
+  box.style.setProperty("--ratio", String(width / height || 1));
+  const view = document.createElement("div");
+  view.className = "diagram-view";
+  view.appendChild(svg);
+  const tools = document.createElement("div");
+  tools.className = "diagram-tools";
+  tools.append(
+    diagramButton("View full screen", "diagram-toggle", {
+      "icon-open": "M9 4H4v5M15 20h5v-5M4 4l6 6M20 20l-6-6",
+      "icon-close": "M6 6l12 12M18 6L6 18",
+    }),
+    diagramButton("Zoom out", "diagram-zoom zoom-out", { icon: "M5 12h14" }),
+    diagramButton("Zoom in", "diagram-zoom zoom-in", { icon: "M5 12h14M12 5v14" }),
+  );
+  box.append(view, tools);
+  return box;
+}
+
+function setDiagramFull(box, full) {
+  box.classList.toggle("full", full);
+  box.style.removeProperty("--zoom");
+  const label = full ? "Close full screen" : "View full screen";
+  const toggle = box.querySelector(".diagram-toggle");
+  toggle.title = label;
+  toggle.setAttribute("aria-label", label);
+}
+
+/** Zooms a full-screen diagram, keeping the middle of the view in place. */
+function zoomDiagram(box, factor) {
+  const view = box.querySelector(".diagram-view");
+  const zoom = Number(box.style.getPropertyValue("--zoom")) || 1;
+  const x = (view.scrollLeft + view.clientWidth / 2) / view.scrollWidth;
+  const y = (view.scrollTop + view.clientHeight / 2) / view.scrollHeight;
+  box.style.setProperty("--zoom", String(Math.min(DIAGRAM_ZOOM_MAX, Math.max(DIAGRAM_ZOOM_MIN, zoom * factor))));
+  view.scrollTo(x * view.scrollWidth - view.clientWidth / 2, y * view.scrollHeight - view.clientHeight / 2);
+}
+
+function onDiagramTool(e) {
+  const button = e.target.closest(".diagram-tools button");
+  if (!button) return;
+  const box = button.closest(".diagram");
+  if (button.classList.contains("zoom-in")) zoomDiagram(box, DIAGRAM_ZOOM_STEP);
+  else if (button.classList.contains("zoom-out")) zoomDiagram(box, 1 / DIAGRAM_ZOOM_STEP);
+  else if (box.classList.contains("full")) history.back();
+  else {
+    // An entry of its own, so the Back button closes the diagram, not the app.
+    history.pushState({ diagram: true }, "");
+    setDiagramFull(box, true);
+  }
+}
+
 /** Replaces every Mermaid block in `root` with the diagram it describes.
  *  One that will not draw (a syntax error, or no network for the library)
  *  stays as the code block it already is. */
@@ -2092,10 +2237,7 @@ async function drawDiagrams(root) {
         link.setAttribute("rel", "noopener noreferrer");
       }
       diagramSources.set(svg, source);
-      const box = document.createElement("div");
-      box.className = "diagram";
-      box.appendChild(svg);
-      block.replaceWith(box);
+      block.replaceWith(diagramBox(svg));
     } catch (error) {
       console.warn("Mermaid diagram left as code:", error);
     }
@@ -2108,7 +2250,7 @@ async function drawDiagrams(root) {
 async function recolourDiagrams() {
   const theme = document.documentElement.dataset.theme;
   const parts = (svg) => [...svg.querySelectorAll("*")].filter((node) => !node.classList.contains("w"));
-  for (const svg of el.reader.querySelectorAll(".diagram > svg")) {
+  for (const svg of el.reader.querySelectorAll(".diagram-view > svg")) {
     const source = diagramSources.get(svg);
     if (!source) continue;
     // Mermaid removes any element already using the id it is given.
@@ -3602,6 +3744,11 @@ const FONT_STACKS = {
 };
 const LINE_SPACINGS = { snug: 1.6, normal: 1.95, airy: 2.3 };
 const MEASURES_EM = { narrow: 25, medium: 30, wide: 36 };
+// A width set by dragging the page's edge is saved as a number of em.
+const MEASURE_EM_MIN = 14;
+const MEASURE_EM_MAX = 160;
+const MEASURE_PADDING_PX = 120;   // the same 120px as in --measure
+const MEASURE_KEY_STEP_EM = 1;
 const READER_SIZE_MIN = 16;
 const READER_SIZE_MAX = 30;
 const THEME_BAR_COLORS = { dark: "#101218", light: "#eef0f6", sepia: "#ece0c8", oled: "#000000" };
@@ -3612,6 +3759,14 @@ const DEFAULT_PREFS = { theme: "dark", font: "serif", size: 20, spacing: "normal
 function resolveTheme(choice, systemPrefersLight) {
   if (choice === "auto") return systemPrefersLight ? "light" : "dark";
   return choice;
+}
+
+function clampMeasure(em) {
+  return Math.min(MEASURE_EM_MAX, Math.max(MEASURE_EM_MIN, Math.round(em * 10) / 10));
+}
+
+function measureEm(width) {
+  return typeof width === "number" ? width : MEASURES_EM[width];
 }
 
 function normalizePrefs(raw) {
@@ -3630,7 +3785,9 @@ function normalizePrefs(raw) {
     font: oneOf(Object.keys(FONT_STACKS), source.font, DEFAULT_PREFS.font),
     size,
     spacing: oneOf(Object.keys(LINE_SPACINGS), source.spacing, DEFAULT_PREFS.spacing),
-    width: oneOf(Object.keys(MEASURES_EM), source.width, DEFAULT_PREFS.width),
+    width: typeof source.width === "number" && Number.isFinite(source.width)
+      ? clampMeasure(source.width)
+      : oneOf(Object.keys(MEASURES_EM), source.width, DEFAULT_PREFS.width),
     focus: source.focus === true,
   };
 }
@@ -3654,7 +3811,7 @@ function applyPrefs() {
   root.style.setProperty("--reader-font", FONT_STACKS[prefs.font]);
   root.style.setProperty("--reader-size", `${prefs.size}px`);
   root.style.setProperty("--reader-leading", String(LINE_SPACINGS[prefs.spacing]));
-  root.style.setProperty("--measure-em", String(MEASURES_EM[prefs.width]));
+  root.style.setProperty("--measure-em", String(measureEm(prefs.width)));
   root.classList.toggle("focus-mode", prefs.focus);
   syncSettingsPanel();
   layoutOutline();
@@ -3671,6 +3828,78 @@ function updatePref(change) {
   writeStored(PREFS_KEY, JSON.stringify(prefs));
   applyPrefs();
 }
+
+/* --- dragging the page's edges --- */
+function pageEm(px) {
+  return clampMeasure((px - MEASURE_PADDING_PX) / prefs.size);
+}
+
+function startPageDrag(e) {
+  const edge = e.target.closest(".page-edge");
+  if (!edge || e.button !== 0) return;
+  e.preventDefault();   // no text selection
+  const paper = edge.parentNode;
+  const room = paper.parentNode.clientWidth;
+  const startWidth = paper.offsetWidth;
+  const outward = edge.classList.contains("left") ? -1 : 1;
+  // Text above the screen rewraps too, so the line being looked at is held
+  // where it was.
+  const anchor = pageAnchor();
+  let em = null, frame = 0;
+  const draw = () => {
+    frame = 0;
+    document.documentElement.style.setProperty("--measure-em", String(em));
+    anchor?.hold();
+    layoutOutline();
+  };
+  const move = (ev) => {
+    // The page stays centred, so it widens by twice what its edge moves.
+    em = pageEm(Math.min(room, startWidth + 2 * outward * (ev.clientX - e.clientX)));
+    if (!frame) frame = requestAnimationFrame(draw);
+  };
+  const stop = () => {
+    cancelAnimationFrame(frame);
+    paper.classList.remove("resizing");
+    edge.removeEventListener("pointermove", move);
+    edge.removeEventListener("lostpointercapture", stop);
+    if (em === null) return;
+    updatePref({ width: em });
+    anchor?.hold();
+  };
+  paper.classList.add("resizing");
+  edge.setPointerCapture(e.pointerId);
+  edge.addEventListener("pointermove", move);
+  edge.addEventListener("lostpointercapture", stop);
+}
+
+/** Remembers which word is at the middle of the window; `hold` scrolls it
+ *  back there after the page has rewrapped. */
+function pageAnchor() {
+  const middle = window.innerHeight / 2;
+  const word = app.renderer.spans.find((span) => span.getBoundingClientRect().bottom >= middle);
+  if (!word || !window.scrollY) return null;
+  const top = word.getBoundingClientRect().top;
+  return { hold: () => window.scrollBy({ top: word.getBoundingClientRect().top - top, behavior: "instant" }) };
+}
+
+function setPageWidth(width) {
+  const anchor = pageAnchor();
+  updatePref({ width });
+  anchor?.hold();
+}
+
+for (const edge of document.querySelectorAll(".page-edge")) {
+  edge.addEventListener("pointerdown", startPageDrag);
+  edge.addEventListener("dblclick", () => setPageWidth(DEFAULT_PREFS.width));
+}
+document.getElementById("pageEdge").addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  const step = { ArrowRight: MEASURE_KEY_STEP_EM, ArrowLeft: -MEASURE_KEY_STEP_EM }[e.key];
+  if (step) setPageWidth(pageEm(paperEl.offsetWidth) + step);
+  else if (e.key === "Home") setPageWidth(DEFAULT_PREFS.width);
+  else return;
+  e.preventDefault();
+});
 
 function syncSettingsPanel() {
   for (const button of settingsPanel.querySelectorAll("[data-pref]")) {
@@ -4445,6 +4674,14 @@ if (!Engine) {
   el.reader.addEventListener("click", (e) => {
     const span = e.target.closest(".w");
     if (span) app.seekToToken(parseInt(span.dataset.i, 10));
+  });
+  el.reader.addEventListener("click", onDiagramTool);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && el.reader.querySelector(".diagram.full")) history.back();
+  });
+  window.addEventListener("popstate", () => {
+    const open = el.reader.querySelector(".diagram.full");
+    if (open) setDiagramFull(open, false);
   });
 
   document.addEventListener("keydown", (e) => {
