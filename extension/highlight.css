@@ -1,0 +1,8 @@
+/* Painted by the browser over the page's own text (CSS Custom Highlight API),
+   so no element on the page is added, wrapped or restyled. No transitions:
+   the mark has to land with the voice. */
+::highlight(wordbeat-sentence-light) { background-color: rgba(47, 75, 240, .13); }
+::highlight(wordbeat-sentence-dark) { background-color: rgba(107, 131, 255, .26); }
+::highlight(wordbeat-hover) { background-color: rgba(128, 140, 190, .3); }
+::highlight(wordbeat-word-light) { background-color: #c3bcf9; color: #1a1440; }
+::highlight(wordbeat-word-dark) { background-color: #4a44a8; color: #f2f0ff; }

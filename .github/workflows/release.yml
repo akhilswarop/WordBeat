@@ -1,6 +1,6 @@
 name: Release
 
-# Builds both distributables and publishes them to one GitHub Release.
+# Builds the distributables and publishes them to one GitHub Release.
 #
 # "Desktop" is just index.html, zipped — there is no separate desktop app.
 # WordBeat is a single self-contained HTML file; on a desktop, running it
@@ -113,8 +113,34 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
+  extension:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+
+      - name: Zip the browser extension, versioned like the release
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.name }}
+        run: |
+          mkdir -p dist
+          cp -r extension dist/wordbeat-extension
+          cp LICENSE dist/wordbeat-extension/
+          cd dist
+          jq --arg v "$VERSION" '.version = $v' ../extension/manifest.json > wordbeat-extension/manifest.json
+          zip -r "wordbeat-$TAG-extension.zip" wordbeat-extension
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-zip
+          path: dist/*.zip
+          if-no-files-found: error
+
   release:
-    needs: [version, android, desktop]
+    needs: [version, android, desktop, extension]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -130,5 +156,7 @@ jobs:
           files: assets/*
           body: |
             **Desktop:** download the zip, unzip it, open `index.html` in a browser. No install.
+
+            **Browser extension (Chrome, Edge):** reads any webpage in place. Unzip it somewhere permanent, open `chrome://extensions` or `edge://extensions`, turn on Developer mode, choose **Load unpacked** and pick the `wordbeat-extension` folder.
 
             **Android:** download the APK and install it directly (you'll need to allow installs from this source). Signed with the debug key, not a Play Store release.

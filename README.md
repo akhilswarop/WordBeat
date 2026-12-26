@@ -8,7 +8,8 @@ it works.
 
 Grab a build from the [Releases page](../../releases) — desktop is that same
 HTML file zipped with the README and license; Android is an installable APK
-built from `android/`.
+built from `android/`; and a [browser extension](#browser-extension) reads
+webpages in place.
 
 **Or install it as an app** if it's served over HTTPS (or you're running it
 locally): Chrome and Edge show an "Install" icon in the address bar once the
@@ -47,6 +48,36 @@ python -m http.server 8000
 | Text size | `Aa`, cycles four sizes |
 | Clean markup | The list icon, on by default — strips Markdown so symbols aren't read aloud |
 | Follow along | The eye icon, keeps the spoken word in view |
+
+## Browser extension
+
+`extension/` reads the webpage you are on, in place: the site keeps its own
+layout, images and links, and WordBeat marks the words as they are spoken. It
+works in Chrome and Edge on a computer.
+
+1. Unzip `wordbeat-…-extension.zip` from the [Releases page](../../releases)
+   somewhere permanent (or use the `extension` folder of a clone).
+2. Open `chrome://extensions` or `edge://extensions` and turn on
+   **Developer mode**.
+3. Choose **Load unpacked** and pick the folder.
+
+| Action | How |
+|---|---|
+| Read this page | The WordBeat toolbar button, or **Alt+Shift+W** |
+| Jump to a word | Click it. Links still work as links; right-click one and choose **Read from here** |
+| Play / pause | The button on the left edge, or **Space** |
+| Read only a part | Select it, right-click, **Read selection** |
+| Speed and voice | The `1×` button |
+
+It can only see a page after you open it there, and it sends nothing to a
+server of its own; an online voice sends the text to that voice's provider.
+Voices that don't report words get the sentence marked instead of a guessed
+word. Browser settings pages, extension stores, PDFs and Google Docs can't be
+read in place.
+
+Page scanning, highlighting and the player are in `reader.js`, speech in
+`background.js` (`chrome.tts`), and the text rules in `core.js`, tested by
+`tests/extension.test.js`.
 
 ## How it works
 
