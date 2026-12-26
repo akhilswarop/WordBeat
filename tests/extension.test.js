@@ -107,6 +107,24 @@ describe("extension blocks and voices", () => {
     assert.equal(core.onlineVoice(voices, "de"), null);
   });
 
+  it("only starts with an online voice the reader agreed to", () => {
+    const local = { name: "George", lang: "en-GB", remote: false, words: true };
+    const de = { name: "Deutsch", lang: "de-DE", remote: true, words: false };
+    const en = { name: "US English", lang: "en-US", remote: true, words: false };
+    const none = (v) => !v.remote, all = () => true;
+    const pick = (...a) => { const r = core.startVoice(...a); return [r.voice?.name, r.offer?.name, r.standIn]; };
+    assert.deepEqual(pick([local, de], "en", undefined, none), ["George", undefined, false]);
+    assert.deepEqual(pick([local, de], "de", undefined, none), ["George", "Deutsch", true]);
+    assert.deepEqual(pick([local, en], "fr", undefined, none), ["George", undefined, true]);
+    assert.deepEqual(pick([de, en], "fr", undefined, none), [undefined, "US English", true]);
+    assert.deepEqual(pick([de], "fr", undefined, none), [undefined, "Deutsch", true]);
+    assert.deepEqual(pick([local, en], "en", "US English", none), ["George", "US English", false]);
+    assert.deepEqual(pick([local, en], "en", "US English", all), ["US English", undefined, false]);
+    for (const lang of ["en", "de", "fr"]) for (const voices of [[], [de], [en, de], [local, en]]) for (const w of [undefined, "Deutsch", "US English"]) {
+      assert.ok(!core.startVoice(voices, lang, w, none).voice?.remote);
+    }
+  });
+
   it("recognises page furniture by class name, not by part of a word", () => {
     assert.ok(core.JUNK_RE.test("post related-posts"));
     assert.ok(core.COMMENTS_RE.test("comments"));

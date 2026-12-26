@@ -216,7 +216,10 @@
     lang: "en",
     rate: 1,
     voices: [], voice: null, saved: {},
+    online: {},             // who the reader agreed to send text to
     offer: null,            // an online voice waiting for the reader's yes
+    asking: false,          // that question is on screen
+    declined: false,        // said no to it on this page
     dirty: false,
     follow: true, scrolledAt: 0,
     menuPoint: null,
@@ -374,19 +377,26 @@
     ui.say(`The voice stopped working${error ? ` (${error})` : ""}. Try another voice.`);
   }
 
+  const allowed = (v) => !v.remote || S.online[v.key] === true;
+
   function gotVoices(list) {
     if (!list.length) return;
+    const first = !S.voices.length, before = [S.offer?.name, S.voice?.name].join();
     S.voices = list;
-    S.offer = null;
-    S.voice = core.pickVoice(list, S.lang, S.standIn ? S.saved[S.lang] : S.voice?.name || S.saved[S.lang]);
-    S.standIn = !S.voice;
-    if (S.standIn) {
-      S.voice = core.pickVoice(list, "en") || list.find((v) => !v.remote) || null;
-      S.offer = core.onlineVoice(list, S.lang);
-      if (!S.offer && S.voice) ui.say(`There's no ${languageName()} voice on this computer, so ${shortName(S.voice)} is reading.`, 10000);
+    const wanted = S.standIn ? S.saved[S.lang] : S.voice?.name || S.saved[S.lang];
+    Object.assign(S, core.startVoice(list, S.lang, wanted, allowed));
+    if (S.declined && S.voice) S.offer = null;
+    if (first && S.standIn && S.voice && !S.offer && !S.declined) {
+      ui.say(`There's no ${languageName()} voice on this computer, so ${shortName(S.voice)} is reading.`, 10000);
     }
     ui.voices();
     voiceWaiters.splice(0).forEach((go) => go());
+    if (S.state === "playing" && !S.piece) speakFrom(S.b, S.b.words[S.w][0]);      // was waiting for this
+    else if (S.asking && before !== [S.offer?.name, S.voice?.name].join()) {
+      // This computer's own voices turned up while the question was on screen.
+      if (S.offer) askForOnline(S.offer);
+      else { S.asking = false; ui.say(""); play(); }
+    }
   }
 
   const shortName = (v) => v.name.replace(/^(?:Microsoft|Google) | - .*$/g, "").replace(/ Online \(Natural\)/, "");
@@ -394,20 +404,40 @@
     try { return new Intl.DisplayNames(["en"], { type: "language" }).of(S.lang); } catch (_) { return S.lang; }
   }
 
-  /** Asks before the page's text goes to a voice that isn't on this computer. */
-  function askForOnline() {
-    const voice = S.offer, provider = /^(Google|Microsoft)\b/.exec(voice.name)?.[1] || "its provider";
-    const choose = (picked, remember) => () => {
+  /** Asks before the page's text goes anywhere but this computer: when WordBeat
+   *  suggests an online voice, and when the reader `picked` one in the list. */
+  function askForOnline(v, picked = false) {
+    S.asking = !picked;
+    const speaksIt = v.lang.toLowerCase().split(/[-_]/)[0] === S.lang;
+    const text = picked || S.saved[S.lang] === v.name
+      ? `${shortName(v)} is an online voice. It sends the page's text to ${v.provider} to be spoken.`
+      : speaksIt
+        ? `There's no ${languageName()} voice on this computer. An online voice can read this, but it sends the page's text to ${v.provider}.`
+        : `This computer has no voice of its own, and there's none for ${languageName()} online. An online voice for another language can try, but it sends the page's text to ${v.provider}.`;
+    const yes = () => {
+      const held = !!S.offer;
+      S.asking = false;
+      S.online[v.key] = true;
       S.offer = null;
-      S.voice = picked;
-      if (remember) { S.standIn = false; S.saved[S.lang] = picked.name; save(); }
+      S.standIn = false;
+      S.voice = v;
+      S.saved[S.lang] = v.name;
+      save();
       ui.voices();
       ui.say("");
+      if (held) play(); else restart();
+    };
+    const no = () => {
+      S.asking = false;
+      ui.say("");
+      if (picked || !S.voice) return;
+      S.offer = null;
+      S.declined = true;
+      if (!S.standIn) { S.saved[S.lang] = S.voice.name; save(); }
       play();
     };
-    const answers = [["Use online voice", choose(voice, true)]];
-    if (S.voice) answers.push([`Use ${shortName(S.voice)} instead`, choose(S.voice, false)]);
-    ui.ask(`There's no ${languageName()} voice on this computer. An online voice can read this, but it sends the page's text to ${provider}.`, answers);
+    ui.ask(`${text} If you agree, WordBeat remembers it.`, [["Use online voice", yes],
+      [!S.voice ? "Not now" : picked ? `Keep ${shortName(S.voice)}` : `Use ${shortName(S.voice)} instead`, no]]);
   }
 
   function speakFrom(b, at) {
@@ -416,18 +446,33 @@
     if (S.offer) {
       showWord(b, w);
       setState("paused");
-      askForOnline();
+      askForOnline(S.offer);
+      return;
+    }
+    if (!S.voice) {
+      // The browser hasn't listed its voices yet. Never speak without knowing
+      // which voice it will be; gotVoices carries on from here.
+      S.piece = null;
+      showWord(b, w);
+      setState("playing");
+      send({ t: "voices" });
+      ui.waiting(true);
+      clearTimeout(startTimer);
+      startTimer = setTimeout(() => {
+        pause();
+        ui.say("Your browser isn't offering any voices yet. Press play to try again.", 10000);
+      }, 15000);
       return;
     }
     const from = b.words[w][0];
-    const exact = S.voice ? S.voice.words : true;
+    const exact = S.voice.words;
     let to = core.pieceEnd(b.text, sentencesOf(b), from, !exact);
     if (S.stopAt?.b === b) to = Math.min(to, Math.max(from + 1, S.stopAt.at));
     S.piece = { id: ++pieceId, b, from, to };
     setState("playing");
     showWord(b, w, exact);
     send({
-      t: "speak", id: pieceId, rate: S.rate, voice: S.voice?.name,
+      t: "speak", id: pieceId, rate: S.rate, voice: S.voice.name, online: S.voice.remote && allowed(S.voice),
       text: core.speakable(b.text.slice(from, to)),
     });
     ui.waiting(true);
@@ -822,12 +867,19 @@
       rateTimer = setTimeout(() => { save(); restart(); }, 250);
     });
     voice.addEventListener("change", () => {
-      S.voice = S.voices.find((v) => v.name === voice.value) || S.voice;
+      const picked = S.voices.find((v) => v.name === voice.value);
+      if (!picked) return;
+      if (!allowed(picked)) {
+        voice.value = S.voice?.name ?? "";       // nothing changes until the reader agrees
+        askForOnline(picked, true);
+        return;
+      }
+      S.voice = picked;
       S.offer = null;
       S.standIn = false;
-      note.textContent = "";
-      if (S.voice) S.saved[S.lang] = S.voice.name;
+      S.saved[S.lang] = picked.name;
       save();
+      ui.say("");
       restart();
     });
     // The site shouldn't react to keys and clicks meant for the player.
@@ -870,7 +922,7 @@
         const here = S.voices.filter(inLanguage), other = S.voices.filter((v) => !inLanguage(v));
         voice.replaceChildren(
           ...group("On this device", here.filter((v) => !v.remote)),
-          ...group("Online: sends the page's text to the provider", here.filter((v) => v.remote)),
+          ...group("Online: sends the page's text away", here.filter((v) => v.remote)),
           ...group("Other languages", other));
         voice.value = S.voice?.name ?? "";
       },
@@ -892,7 +944,7 @@
   })();
 
   const restart = () => { if (S.state === "playing" && S.b) speakFrom(S.b, S.b.words[S.w][0]); };
-  const save = () => { try { chrome.storage.local.set({ rate: S.rate, voices: S.saved }); } catch (_) { /* updated meanwhile */ } };
+  const save = () => { try { chrome.storage.local.set({ rate: S.rate, voices: S.saved, online: S.online }); } catch (_) { /* updated meanwhile */ } };
 
   /* ---------------------------------------------------------------- *
    * 6. Opening and closing
@@ -913,9 +965,11 @@
     S.open = true;
     for (const [name, mark] of Object.entries(marks)) CSS.highlights.set(`wordbeat-${name}`, mark);
     refresh();
-    const [stored, lang] = await Promise.all([chrome.storage.local.get(["rate", "voices"]), detectLanguage()]);
+    const [stored, lang] = await Promise.all([chrome.storage.local.get(["rate", "voices", "online"]), detectLanguage()]);
     S.rate = stored.rate || 1;
     S.saved = stored.voices || {};
+    S.online = stored.online || {};
+    S.asking = S.declined = false;
     S.lang = lang;
     ui.theme(isDark(S.doc.blocks[0]?.el || document.body));
     ui.mount();
@@ -923,11 +977,11 @@
     ui.progress();
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
     for (const [type, act] of listeners) window.addEventListener(type, act, { capture: true, passive: type !== "keydown" });
-    if (S.voices.length) gotVoices(S.voices);
+    if (S.voices.some((v) => !v.remote)) gotVoices(S.voices);
     else {
-      // Usually immediate; the system can take a moment the first time.
+      // Usually immediate; speakFrom waits if the system needs longer.
       send({ t: "voices" });
-      await new Promise((go) => { voiceWaiters.push(go); setTimeout(go, 1500); });
+      await new Promise((go) => { voiceWaiters.push(go); setTimeout(go, 300); });
     }
   }
 

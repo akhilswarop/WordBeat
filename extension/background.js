@@ -6,17 +6,44 @@
  * so it doesn't matter if the browser puts this worker to sleep in between. */
 
 let owner = null;      // the port of the tab that is speaking
+let turn = 0;          // goes up with every start and stop, so a late start can be dropped
+let known = [];
 
-// The first call only asks the system for its voices, so ask early.
-const listVoices = () => new Promise((done) => chrome.tts.getVoices((list) => done(
-  (list || []).filter((v) => v.voiceName).map((v) => ({
-    name: v.voiceName,
-    lang: v.lang || "",
-    remote: !!v.remote,
-    words: (v.eventTypes || []).includes("word"),
-  }))
-)));
-listVoices();
+// Chrome's own natural voices, which come as extensions but run on the computer.
+const ON_DEVICE_ENGINES = new Set(["kfgdcmdikpmgdjhgfpbfgkomboamacbb", "gjjabgpgjpampikjhjpfhneeoapjbjaf"]);
+
+const GOOGLE_ONLINE_ENGINES = new Set(["fignfifoniblkonapihmkfakmlgkbkcf", "neajdppkdcdipfabeoofebfddakdcjhd"]);
+
+/** The company behind a browser's own online voice. Not judged by name alone:
+ *  any extension can call its voice "Google". */
+function companyOf(v) {
+  if (v.remote && GOOGLE_ONLINE_ENGINES.has(v.extensionId)) return "Google";
+  if (v.remote && /\bEdg\//.test(navigator.userAgent) && /^Microsoft .*Online/.test(v.voiceName)) return "Microsoft";
+  return "";
+}
+
+/** The browser's voices. `remote` means the text leaves this computer, or may:
+ *  another extension's voice doesn't have to say whether it is online. */
+const listVoices = () => new Promise((done) => chrome.tts.getVoices((list) => {
+  const named = (list || []).filter((v) => v.voiceName);
+  const online = (v) => !!v.remote || (!!v.extensionId && !ON_DEVICE_ENGINES.has(v.extensionId));
+  const onlineNames = new Set(named.filter(online).map((v) => v.voiceName));
+  known = named.map((v) => {
+    const company = companyOf(v);
+    return {
+      name: v.voiceName,
+      lang: v.lang || "",
+      remote: onlineNames.has(v.voiceName),
+      words: (v.eventTypes || []).includes("word"),
+      engine: v.extensionId || "",
+      // Who gets the text, and what a yes to it is remembered under.
+      provider: company || (v.remote ? "its provider" : "the extension that provides it"),
+      key: company || v.voiceName,
+    };
+  });
+  done(known);
+}));
+listVoices();          // the first call only asks the system for them, so ask early
 
 const post = (port, message) => { try { port.postMessage(message); } catch (_) { /* that tab has gone */ } };
 
@@ -30,29 +57,73 @@ chrome.runtime.onConnect.addListener((port) => {
   ports.add(port);
   port.onDisconnect.addListener(() => {
     ports.delete(port);
-    if (owner === port) { owner = null; chrome.tts.stop(); }
+    stop(port);
   });
   port.onMessage.addListener(async (m) => {
-    if (m.t === "voices") post(port, { t: "voices", list: await listVoices() });
-    else if (m.t === "stop") { if (owner === port) { owner = null; chrome.tts.stop(); } }
+    if (m.t === "voices") sendVoices(port);
+    else if (m.t === "stop") stop(port);
     else if (m.t === "speak") speak(port, m);
     // "ping" needs no answer: receiving it is what keeps this worker awake.
   });
 });
 
-async function speak(port, { id, text, voice, rate }) {
-  // The page asks before it uses an online voice, so never fall into one here.
-  voice ||= (await listVoices()).find((v) => !v.remote)?.name;
+/** The system can take a while to list its voices, and the browser's online
+ *  ones come first. So give this computer's own a moment before sending a list
+ *  without any, and send it again if they turn up later. */
+const asking = new Set();
+async function sendVoices(port) {
+  if (asking.has(port)) return;
+  asking.add(port);
+  const started = Date.now();
+  let sent = false;
+  while (ports.has(port) && Date.now() - started < 30000) {
+    const list = await listVoices();
+    const own = list.some((v) => !v.remote);
+    if (own || (!sent && list.length && Date.now() - started > 1500)) {
+      post(port, { t: "voices", list });
+      sent = true;
+    }
+    if (own) break;
+    await new Promise((go) => setTimeout(go, 200));
+  }
+  asking.delete(port);
+}
+chrome.tts.onVoicesChanged?.addListener(async () => {
+  const list = await listVoices();
+  if (list.length) for (const port of ports) if (!asking.has(port)) post(port, { t: "voices", list });
+});
+
+function stop(port) {
+  if (owner !== port) return;
+  owner = null;
+  turn++;
+  chrome.tts.stop();
+}
+
+/** Every word WordBeat speaks goes through here. It always names the voice:
+ *  left to choose, the browser may take an online one. And it turns down an
+ *  online voice unless the page says the reader agreed to it. */
+async function speak(port, { id, text, voice, rate, online }) {
+  const mine = ++turn;
   if (owner && owner !== port) post(owner, { t: "taken" });
   owner = port;
+  const refuse = (error) => post(port, { t: "ev", id, type: "error", error });
+  const find = () => known.find((v) => v.name === voice);
+  if (!find()) await listVoices();
+  if (mine !== turn) return;
+  const chosen = find();
+  if (!chosen) return refuse("that voice isn't available");
+  if (chosen.remote && online !== true) return refuse("online voice not agreed to");
+
   const options = {
     rate,
+    voiceName: chosen.name,
     onEvent: (e) => post(port, { t: "ev", id, type: e.type, at: e.charIndex, error: e.errorMessage }),
   };
-  if (voice) options.voiceName = voice;
+  if (chosen.engine) options.extensionId = chosen.engine;
   chrome.tts.speak(text, options, () => {
     const error = chrome.runtime.lastError;
-    if (error) post(port, { t: "ev", id, type: "error", error: error.message });
+    if (error) refuse(error.message);
   });
 }
 
@@ -69,10 +140,21 @@ async function run(tab, message) {
     }
     await chrome.tabs.sendMessage(tab.id, message);
   } catch (_) {
-    // A page extensions may not touch. Say so instead of doing nothing.
-    await chrome.action.setPopup({ tabId: tab.id, popup: "blocked.html" });
-    try { await chrome.action.openPopup(); } catch (_) { /* shown on the next click */ }
+    await explain(tab.id, tab.status);
   }
+}
+
+/** Says why the page can't be read, instead of doing nothing. */
+async function explain(tabId, status) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) return;
+  // While a page loads, the browser can withhold access for that one press, and
+  // then it hides the address too. The next press gets access.
+  const early = !tab.url && status === "loading";
+  await chrome.action.setPopup({ tabId, popup: early ? "blocked.html#loading" : "blocked.html" });
+  const shown = await chrome.action.openPopup().then(() => true, () => false);
+  // A popup left on the button would swallow every later press.
+  if (shown || early) await chrome.action.setPopup({ tabId, popup: "" });
 }
 
 chrome.action.onClicked.addListener((tab) => run(tab, { cmd: "toggle" }));

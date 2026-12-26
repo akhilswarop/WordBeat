@@ -112,7 +112,20 @@
     return online.find((v) => v.words) || online[0] || null;
   }
 
-  const api = { speakable, words, wordAt, sentences, sentenceAt, pieceEnd, dropLinkRuns, pickVoice, onlineVoice, JUNK_RE, COMMENTS_RE };
+  /** Which voice to start with, and which online one to ask about first.
+   *  `voice` is only ever one that `allowed` accepts; `offer` waits for a yes. */
+  function startVoice(voices, lang, wantedName, allowed) {
+    const wanted = voices.find((v) => v.name === wantedName);
+    if (wanted && allowed(wanted)) return { voice: wanted, offer: null, standIn: false };
+    const local = pickVoice(voices, lang);
+    if (local) return { voice: local, offer: wanted || null, standIn: false };
+    const voice = pickVoice(voices, "en") || voices.find((v) => !v.remote) || null;
+    const offer = wanted || onlineVoice(voices, lang)
+      || (voice ? null : onlineVoice(voices, "en") || voices.find((v) => v.remote) || null);
+    return { voice, offer, standIn: true };
+  }
+
+  const api = { speakable, words, wordAt, sentences, sentenceAt, pieceEnd, dropLinkRuns, pickVoice, onlineVoice, startVoice, JUNK_RE, COMMENTS_RE };
   if (typeof module === "object" && module.exports) module.exports = api;
   else globalThis.__wordbeatCore = api;
 })();
