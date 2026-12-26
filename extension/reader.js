@@ -216,6 +216,7 @@
     lang: "en",
     rate: 1,
     voices: [], voice: null, saved: {},
+    offer: null,            // an online voice waiting for the reader's yes
     dirty: false,
     follow: true, scrolledAt: 0,
     menuPoint: null,
@@ -376,20 +377,48 @@
   function gotVoices(list) {
     if (!list.length) return;
     S.voices = list;
-    S.voice = core.pickVoice(list, S.lang, S.voice?.name || S.saved[S.lang]);
-    if (!S.voice) {
-      S.voice = core.pickVoice(list, "en") || list[0];
-      let language = S.lang;
-      try { language = new Intl.DisplayNames(["en"], { type: "language" }).of(S.lang); } catch (_) { /* unknown code */ }
-      ui.say(`There's no ${language} voice on this computer, so ${S.voice.name.replace(/^Microsoft | - .*$/g, "")} is reading.`, 10000);
+    S.offer = null;
+    S.voice = core.pickVoice(list, S.lang, S.standIn ? S.saved[S.lang] : S.voice?.name || S.saved[S.lang]);
+    S.standIn = !S.voice;
+    if (S.standIn) {
+      S.voice = core.pickVoice(list, "en") || list.find((v) => !v.remote) || null;
+      S.offer = core.onlineVoice(list, S.lang);
+      if (!S.offer && S.voice) ui.say(`There's no ${languageName()} voice on this computer, so ${shortName(S.voice)} is reading.`, 10000);
     }
     ui.voices();
     voiceWaiters.splice(0).forEach((go) => go());
   }
 
+  const shortName = (v) => v.name.replace(/^(?:Microsoft|Google) | - .*$/g, "").replace(/ Online \(Natural\)/, "");
+  function languageName() {
+    try { return new Intl.DisplayNames(["en"], { type: "language" }).of(S.lang); } catch (_) { return S.lang; }
+  }
+
+  /** Asks before the page's text goes to a voice that isn't on this computer. */
+  function askForOnline() {
+    const voice = S.offer, provider = /^(Google|Microsoft)\b/.exec(voice.name)?.[1] || "its provider";
+    const choose = (picked, remember) => () => {
+      S.offer = null;
+      S.voice = picked;
+      if (remember) { S.standIn = false; S.saved[S.lang] = picked.name; save(); }
+      ui.voices();
+      ui.say("");
+      play();
+    };
+    const answers = [["Use online voice", choose(voice, true)]];
+    if (S.voice) answers.push([`Use ${shortName(S.voice)} instead`, choose(S.voice, false)]);
+    ui.ask(`There's no ${languageName()} voice on this computer. An online voice can read this, but it sends the page's text to ${provider}.`, answers);
+  }
+
   function speakFrom(b, at) {
     const w = core.wordAt(b.words, at);
     if (w < 0) return;
+    if (S.offer) {
+      showWord(b, w);
+      setState("paused");
+      askForOnline();
+      return;
+    }
     const from = b.words[w][0];
     const exact = S.voice ? S.voice.words : true;
     let to = core.pieceEnd(b.text, sentencesOf(b), from, !exact);
@@ -398,7 +427,7 @@
     setState("playing");
     showWord(b, w, exact);
     send({
-      t: "speak", id: pieceId, rate: S.rate, lang: S.lang, voice: S.voice?.name,
+      t: "speak", id: pieceId, rate: S.rate, voice: S.voice?.name,
       text: core.speakable(b.text.slice(from, to)),
     });
     ui.waiting(true);
@@ -717,6 +746,9 @@
       button:hover, button[aria-expanded="true"] { background: var(--chip); }
       button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
       svg { width: 19px; height: 19px; fill: currentColor; }
+      .answers { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+      .answers button { width: auto; height: 32px; padding: 0 12px; background: var(--chip); font-weight: 600; font-size: 13px; }
+      .answers button:first-child, .answers button:first-child:hover { background: var(--accent); color: var(--ink); }
       .play { width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--ink); position: relative; margin: 2px 0; }
       .play:hover { background: var(--accent); filter: brightness(1.08); }
       .play.waiting::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid transparent;
@@ -791,6 +823,9 @@
     });
     voice.addEventListener("change", () => {
       S.voice = S.voices.find((v) => v.name === voice.value) || S.voice;
+      S.offer = null;
+      S.standIn = false;
+      note.textContent = "";
       if (S.voice) S.saved[S.lang] = S.voice.name;
       save();
       restart();
@@ -827,7 +862,7 @@
           if (!list.length) return [];
           const g = make("optgroup", { label });
           g.append(...list.map((v) => make("option", {
-            value: v.name, textContent: v.name.replace(/^Microsoft |^Google /, ""),
+            value: v.name, textContent: v.name.replace(/^Microsoft |^Google /, "") + (v.remote && !/online/i.test(v.name) ? " (online)" : ""),
             title: v.words ? v.name : `${v.name} (marks sentences, not words)`,
           })));
           return [g];
@@ -835,9 +870,18 @@
         const here = S.voices.filter(inLanguage), other = S.voices.filter((v) => !inLanguage(v));
         voice.replaceChildren(
           ...group("On this device", here.filter((v) => !v.remote)),
-          ...group("Online", here.filter((v) => v.remote)),
+          ...group("Online: sends the page's text to the provider", here.filter((v) => v.remote)),
           ...group("Other languages", other));
-        if (S.voice) voice.value = S.voice.name;
+        voice.value = S.voice?.name ?? "";
+      },
+      ask(text, answers) {
+        clearTimeout(noteTimer);
+        const row = make("div", { className: "answers" }, ...answers.map(([label, act]) => {
+          const el = make("button", { type: "button", textContent: label });
+          el.addEventListener("click", act);
+          return el;
+        }));
+        note.replaceChildren(text, row);
       },
       say(text, ms = 6000) {
         note.textContent = text;
@@ -881,10 +925,9 @@
     for (const [type, act] of listeners) window.addEventListener(type, act, { capture: true, passive: type !== "keydown" });
     if (S.voices.length) gotVoices(S.voices);
     else {
-      // Usually immediate; the system can take a moment the first time, and
-      // the default voice is a fine start if it does.
+      // Usually immediate; the system can take a moment the first time.
       send({ t: "voices" });
-      await new Promise((go) => { voiceWaiters.push(go); setTimeout(go, 400); });
+      await new Promise((go) => { voiceWaiters.push(go); setTimeout(go, 1500); });
     }
   }
 

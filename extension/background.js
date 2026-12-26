@@ -40,7 +40,9 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-function speak(port, { id, text, voice, lang, rate }) {
+async function speak(port, { id, text, voice, rate }) {
+  // The page asks before it uses an online voice, so never fall into one here.
+  voice ||= (await listVoices()).find((v) => !v.remote)?.name;
   if (owner && owner !== port) post(owner, { t: "taken" });
   owner = port;
   const options = {
@@ -48,7 +50,6 @@ function speak(port, { id, text, voice, lang, rate }) {
     onEvent: (e) => post(port, { t: "ev", id, type: e.type, at: e.charIndex, error: e.errorMessage }),
   };
   if (voice) options.voiceName = voice;
-  else if (lang) options.lang = lang;
   chrome.tts.speak(text, options, () => {
     const error = chrome.runtime.lastError;
     if (error) post(port, { t: "ev", id, type: "error", error: error.message });

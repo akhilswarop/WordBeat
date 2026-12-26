@@ -96,18 +96,23 @@
   const JUNK_RE = /(?:^|[\s_-])(?:related|recommend(?:ed|ations?)?|newsletter|subscribe|promo|advert(?:isement)?|ads?|social|share|sharing|sidebar|breadcrumbs?|cookies?|consent|popup|infobox|navbox|reflist|references|editsection|toc|hatnote|noprint)(?:[\s_-]|$)/i;
   const COMMENTS_RE = /(?:^|[\s_-])(?:comments?|commentlist|disqus)(?:[\s_-]|$)/i;
 
-  /** The first choice is a voice that reports words, in the page's language. */
+  const speaks = (v, lang) => v.lang.toLowerCase().split(/[-_]/)[0] === (lang || "en").toLowerCase().split("-")[0];
+
+  /** The voice to start with: the one chosen before, or one on this computer
+   *  in the page's language, preferably one that reports words. Never an online
+   *  one by itself, because that sends the page's text to its provider. */
   function pickVoice(voices, lang, savedName) {
-    const base = (lang || "en").toLowerCase().split("-")[0];
-    const speaks = (v) => v.lang.toLowerCase().split(/[-_]/)[0] === base;
-    return voices.find((v) => v.name === savedName)
-      || voices.find((v) => speaks(v) && v.words && !v.remote)
-      || voices.find((v) => speaks(v) && !v.remote)
-      || voices.find(speaks)
-      || null;
+    const local = voices.filter((v) => speaks(v, lang) && !v.remote);
+    return voices.find((v) => v.name === savedName) || local.find((v) => v.words) || local[0] || null;
   }
 
-  const api = { speakable, words, wordAt, sentences, sentenceAt, pieceEnd, dropLinkRuns, pickVoice, JUNK_RE, COMMENTS_RE };
+  /** An online voice to offer when this computer has none for the language. */
+  function onlineVoice(voices, lang) {
+    const online = voices.filter((v) => speaks(v, lang) && v.remote);
+    return online.find((v) => v.words) || online[0] || null;
+  }
+
+  const api = { speakable, words, wordAt, sentences, sentenceAt, pieceEnd, dropLinkRuns, pickVoice, onlineVoice, JUNK_RE, COMMENTS_RE };
   if (typeof module === "object" && module.exports) module.exports = api;
   else globalThis.__wordbeatCore = api;
 })();

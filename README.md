@@ -70,7 +70,8 @@ works in Chrome and Edge on a computer.
 | Speed and voice | The `1×` button |
 
 It can only see a page after you open it there, and it sends nothing to a
-server of its own; an online voice sends the text to that voice's provider.
+server of its own. An online voice sends the text to that voice's provider, so
+WordBeat asks before it uses one ([privacy policy](privacy.html)).
 Voices that don't report words get the sentence marked instead of a guessed
 word. Browser settings pages, extension stores, PDFs and Google Docs can't be
 read in place.

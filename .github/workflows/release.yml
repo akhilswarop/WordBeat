@@ -139,6 +139,35 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
+  # Submits the extension to the Chrome Web Store, whose copies update
+  # themselves. Skipped until the store item exists and CWS_ITEM_ID is set; see
+  # scripts/publish-extension.mjs. The GitHub release doesn't wait for it.
+  store:
+    needs: [version, extension]
+    if: ${{ vars.CWS_ITEM_ID != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+
+      - name: Zip with manifest.json at the top, as the store requires
+        env:
+          VERSION: ${{ needs.version.outputs.name }}
+        run: |
+          jq --arg v "$VERSION" '.version = $v' extension/manifest.json > manifest.tmp
+          mv manifest.tmp extension/manifest.json
+          cd extension && zip -r ../store.zip .
+
+      - name: Upload and submit for review
+        env:
+          CWS_SERVICE_ACCOUNT_KEY: ${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
+        run: node scripts/publish-extension.mjs store.zip
+
   release:
     needs: [version, android, desktop, extension]
     runs-on: ubuntu-latest

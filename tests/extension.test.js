@@ -97,6 +97,16 @@ describe("extension blocks and voices", () => {
     assert.equal(core.pickVoice(voices, "ta"), null);
   });
 
+  it("offers an online voice but never picks one unasked", () => {
+    const voices = [
+      { name: "Plain net", lang: "fr-FR", remote: true, words: false },
+      { name: "Word net", lang: "fr-CA", remote: true, words: true },
+    ];
+    assert.equal(core.pickVoice(voices, "fr"), null);
+    assert.equal(core.onlineVoice(voices, "fr").name, "Word net");
+    assert.equal(core.onlineVoice(voices, "de"), null);
+  });
+
   it("recognises page furniture by class name, not by part of a word", () => {
     assert.ok(core.JUNK_RE.test("post related-posts"));
     assert.ok(core.COMMENTS_RE.test("comments"));
