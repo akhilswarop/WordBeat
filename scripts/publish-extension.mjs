@@ -2,6 +2,7 @@
 // review (Chrome Web Store API v2). Run by the "store" job in release.yml.
 //
 //   node scripts/publish-extension.mjs store.zip
+//   node scripts/publish-extension.mjs --check      only shows the store's status
 //
 // The store item has to be created by hand once; after that this needs:
 //   CWS_SERVICE_ACCOUNT_KEY  secret: a Google service account's JSON key, with
@@ -16,7 +17,7 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const { CWS_SERVICE_ACCOUNT_KEY, CWS_PUBLISHER_ID, CWS_ITEM_ID } = process.env;
 
 const fail = (message) => { console.error(message); process.exit(1); };
-if (!process.argv[2]) fail("Usage: publish-extension.mjs <zip>");
+if (!process.argv[2]) fail("Usage: publish-extension.mjs <zip> | --check");
 if (!CWS_SERVICE_ACCOUNT_KEY || !CWS_PUBLISHER_ID || !CWS_ITEM_ID) {
   fail("CWS_SERVICE_ACCOUNT_KEY, CWS_PUBLISHER_ID and CWS_ITEM_ID must all be set.");
 }
@@ -45,6 +46,13 @@ async function accessToken() {
 
 const headers = { Authorization: `Bearer ${await accessToken()}` };
 const item = `publishers/${CWS_PUBLISHER_ID}/items/${CWS_ITEM_ID}`;
+
+if (process.argv[2] === "--check") {
+  const status = await call("Checking the store", `${API}/v2/${item}:fetchStatus`, { headers });
+  const show = (r) => r ? `${r.state} (version ${(r.distributionChannels || []).map((c) => c.crxVersion).join(", ") || "unknown"})` : "none";
+  console.log(`Connected.\nPublished: ${show(status.publishedItemRevisionStatus)}\nSubmitted: ${show(status.submittedItemRevisionStatus)}`);
+  process.exit();
+}
 
 const upload = await call("Upload", `${API}/upload/v2/${item}:upload`, { method: "POST", headers, body: readFileSync(process.argv[2]) });
 let state = upload.uploadState;
