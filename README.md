@@ -8,8 +8,9 @@ it works.
 
 Grab a build from the [Releases page](../../releases) — desktop is that same
 HTML file zipped with the README and license; Android is an installable APK
-built from `android/`; and a [browser extension](#browser-extension) reads
-webpages in place.
+built from `android/`. To read webpages in place, get the
+[browser extension](https://chromewebstore.google.com/detail/wordbeat/nelmpldiilplibnlknnfmpjjogjpiham)
+from the Chrome Web Store.
 
 **Or install it as an app** if it's served over HTTPS (or you're running it
 locally): Chrome and Edge show an "Install" icon in the address bar once the
@@ -54,6 +55,12 @@ python -m http.server 8000
 `extension/` reads the webpage you are on, in place: the site keeps its own
 layout, images and links, and WordBeat marks the words as they are spoken. It
 works in Chrome and Edge on a computer.
+
+**[Get it from the Chrome Web Store](https://chromewebstore.google.com/detail/wordbeat/nelmpldiilplibnlknnfmpjjogjpiham)**.
+It updates itself from there. In Edge, open the same link and allow extensions
+from other stores when asked.
+
+To load it by hand instead, which doesn't update itself:
 
 1. Unzip `wordbeat-…-extension.zip` from the [Releases page](../../releases)
    somewhere permanent (or use the `extension` folder of a clone).
