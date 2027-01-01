@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WordBeat",
-  "version": "2.8",
+  "version": "2.9",
   "description": "Reads the page you are on aloud, in place. Highlights each word as it is spoken; click any word to jump there.",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "contextMenus", "scripting", "storage", "tts"],

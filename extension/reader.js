@@ -777,12 +777,14 @@
     const root = host.attachShadow({ mode: "open" });
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(`
-      :host { all: initial; position: fixed; left: 0; top: 50%; transform: translateY(-50%); z-index: 2147483647;
-        display: flex; align-items: center; gap: 8px; pointer-events: none; color-scheme: light;
-        --paper: #fff; --line: #d9deea; --text: #191b22; --muted: #5d657a; --accent: #2f4bf0; --ink: #fff; --chip: #eef0f7;
-        font: 14px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; }
-      :host([dark]) { color-scheme: dark; --paper: #181b23; --line: #343a49; --text: #e9ebf2; --muted: #9aa1b4;
-        --accent: #6b83ff; --ink: #0b0d14; --chip: #262b38; }
+      /* The page's own rules reach this element too, and would win: Reddit, for one, hides every
+         element it doesn't know. So each of these insists. */
+      :host { all: initial !important; position: fixed !important; left: 0 !important; top: 50% !important; transform: translateY(-50%) !important; z-index: 2147483647 !important;
+        display: flex !important; align-items: center !important; gap: 8px !important; pointer-events: none !important; color-scheme: light !important;
+        --paper: #fff !important; --line: #d9deea !important; --text: #191b22 !important; --muted: #5d657a !important; --accent: #2f4bf0 !important; --ink: #fff !important; --chip: #eef0f7 !important;
+        font: 14px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif !important; }
+      :host([dark]) { color-scheme: dark !important; --paper: #181b23 !important; --line: #343a49 !important; --text: #e9ebf2 !important; --muted: #9aa1b4 !important;
+        --accent: #6b83ff !important; --ink: #0b0d14 !important; --chip: #262b38 !important; }
       .bar, .panel, .note { pointer-events: auto; box-sizing: border-box; background: var(--paper); color: var(--text);
         border: 1px solid var(--line); box-shadow: 0 4px 18px rgba(10, 14, 30, .25); }
       .bar { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 44px; padding: 6px 0;
@@ -813,7 +815,7 @@
         border-radius: 9px; height: 34px; padding: 0 6px; width: 100%; text-overflow: ellipsis; cursor: pointer; }
       .left { color: var(--muted); font-size: 13px; }
       .left:empty { display: none; }
-      @media print { :host { display: none; } }
+      @media print { :host { display: none !important; } }
     `);
     root.adoptedStyleSheets = [sheet];
 
