@@ -48,12 +48,9 @@ listVoices();          // the first call only asks the system for them, so ask e
 const post = (port, message) => { try { port.postMessage(message); } catch (_) { /* that tab has gone */ } };
 
 const ports = new Set();
-chrome.tts.onVoicesChanged?.addListener(async () => {
-  const list = await listVoices();
-  for (const port of ports) post(port, { t: "voices", list });
-});
 
 chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === "try") { run(port.sender.tab, { cmd: "toggle" }); port.disconnect(); return; }
   ports.add(port);
   port.onDisconnect.addListener(() => {
     ports.delete(port);
@@ -129,10 +126,14 @@ async function speak(port, { id, text, voice, rate, online }) {
 
 /* ---- Opening the reader ---- */
 
+const WELCOME = chrome.runtime.getURL("welcome.html");
+
 async function run(tab, message) {
   if (!tab?.id) return;
   const target = { tabId: tab.id };
   try {
+    // The welcome page brings its own reader; extensions can't inject into it.
+    if (tab.url?.startsWith(WELCOME)) { await chrome.tabs.sendMessage(tab.id, message); return; }
     const [{ result: ready }] = await chrome.scripting.executeScript({ target, func: () => !!globalThis.__wordbeat });
     if (!ready) {
       await chrome.scripting.insertCSS({ target, files: ["highlight.css"] });
@@ -159,7 +160,8 @@ async function explain(tabId, status) {
 
 chrome.action.onClicked.addListener((tab) => run(tab, { cmd: "toggle" }));
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === "install") chrome.tabs.create({ url: WELCOME });
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: "here", title: "Read from here", contexts: ["page", "link"] });
     chrome.contextMenus.create({ id: "selection", title: "Read selection", contexts: ["selection"] });

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Welcome to WordBeat</title>
+<link rel="icon" href="icons/48.png">
+<link rel="stylesheet" href="highlight.css">
+<style>
+  :root { color-scheme: light dark; --text: light-dark(#191b22, #e9ebf2); --muted: light-dark(#5d657a, #9aa1b4);
+    --paper: light-dark(#fff, #101218); --line: light-dark(#d9deea, #343a49); --accent: light-dark(#2f4bf0, #8fa1ff);
+    --chip: light-dark(#eef0f7, #262b38); }
+  body { box-sizing: border-box; max-width: 720px; margin: 0 auto; padding: 56px 24px 72px 72px; background: var(--paper); color: var(--text);
+    font: 17px/1.6 system-ui, "Segoe UI", sans-serif; }
+  .logo { display: block; width: 56px; height: 56px; margin-bottom: 20px; }
+  h1 { margin: 0 0 8px; font-size: 2em; line-height: 1.2; }
+  h2 { margin: 40px 0 8px; font-size: 1.2em; }
+  .lead { margin: 0 0 24px; font-size: 1.1em; }
+  ol, ul { margin: 0; padding-left: 1.3em; }
+  li { margin: 8px 0; }
+  a { color: var(--accent); }
+  kbd { padding: 2px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--chip); font: inherit; font-size: .9em; }
+  button { padding: 12px 22px; border: 0; border-radius: 10px; background: light-dark(#2f4bf0, #6b83ff); color: light-dark(#fff, #0b0d14);
+    font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { filter: brightness(1.08); }
+  button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .small { margin-top: 40px; color: var(--muted); font-size: .9em; }
+</style>
+<main>
+  <img class="logo" src="icons/128.png" alt="">
+  <h1>WordBeat is ready</h1>
+  <p class="lead">It reads webpages aloud, right on the page, and highlights each word as it's spoken.</p>
+  <button type="button" id="try">Try it on this page</button>
+
+  <h2>Start reading</h2>
+  <ol>
+    <li>Open an article or any other webpage.</li>
+    <li>Click the WordBeat button at the top of your browser.<span id="pin"> If you can't see it, click the puzzle piece there, then the pin next to WordBeat.</span></li>
+  </ol>
+  <p id="shortcut" hidden>You can also press <kbd id="keys"></kbd>.</p>
+
+  <h2>While it reads</h2>
+  <ul>
+    <li>Click any word to jump there.</li>
+    <li>Press Space to pause and carry on.</li>
+    <li>Use the strip on the left edge to skip sentences, or its 1× button to change the speed and voice.</li>
+    <li>To hear just one part, select it, right-click and choose Read selection.</li>
+    <li>When you go to a new page, click WordBeat again. It only sees pages you open it on.</li>
+  </ul>
+
+  <p class="small">WordBeat can't read PDFs, Google Docs, the extension store or the browser's own pages. If it needs an online voice, it asks first. <a href="https://akhilswarop.github.io/WordBeat/privacy.html" target="_blank">Privacy policy</a></p>
+</main>
+<script src="core.js"></script>
+<script src="reader.js"></script>
+<script src="welcome.js"></script>
+</html>

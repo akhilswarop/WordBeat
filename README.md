@@ -63,7 +63,7 @@ works in Chrome and Edge on a computer.
 
 | Action | How |
 |---|---|
-| Read this page | The WordBeat toolbar button, or **Alt+Shift+W** |
+| Read this page | The WordBeat toolbar button, or **Alt+Shift+L** |
 | Jump to a word | Click it. Links still work as links; right-click one and choose **Read from here** |
 | Play / pause | The button on the left edge, or **Space** |
 | Read only a part | Select it, right-click, **Read selection** |

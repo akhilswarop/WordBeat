@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WordBeat",
-  "version": "2.7",
+  "version": "2.8",
   "description": "Reads the page you are on aloud, in place. Highlights each word as it is spoken; click any word to jump there.",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "contextMenus", "scripting", "storage", "tts"],
@@ -12,6 +12,6 @@
   },
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
   "commands": {
-    "_execute_action": { "suggested_key": { "default": "Alt+Shift+W" } }
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+L" } }
   }
 }

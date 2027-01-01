@@ -224,6 +224,8 @@
     follow: true, scrolledAt: 0,
     menuPoint: null,
     failures: 0,
+    fresh: false,           // the first time WordBeat is used here
+    left: null,             // where reading was when it was closed on this page
   };
 
   const marks = {};
@@ -391,7 +393,10 @@
     }
     ui.voices();
     voiceWaiters.splice(0).forEach((go) => go());
-    if (S.state === "playing" && !S.piece) speakFrom(S.b, S.b.words[S.w][0]);      // was waiting for this
+    if (S.state === "playing" && !S.piece) {      // was waiting for this
+      speakFrom(S.b, S.b.words[S.w][0]);
+      showTip();
+    }
     else if (S.asking && before !== [S.offer?.name, S.voice?.name].join()) {
       // This computer's own voices turned up while the question was on screen.
       if (S.offer) askForOnline(S.offer);
@@ -935,6 +940,7 @@
         }));
         note.replaceChildren(text, row);
       },
+      talking: () => !!note.textContent,
       say(text, ms = 6000) {
         note.textContent = text;
         clearTimeout(noteTimer);
@@ -966,6 +972,7 @@
     for (const [name, mark] of Object.entries(marks)) CSS.highlights.set(`wordbeat-${name}`, mark);
     refresh();
     const [stored, lang] = await Promise.all([chrome.storage.local.get(["rate", "voices", "online"]), detectLanguage()]);
+    S.fresh = stored.rate === undefined;
     S.rate = stored.rate || 1;
     S.saved = stored.voices || {};
     S.online = stored.online || {};
@@ -985,8 +992,33 @@
     }
   }
 
+  const pageAddress = () => location.href.split("#")[0];
+
+  /** Carries on where reading was when WordBeat was closed on this page. The
+   *  place is only kept in the page itself, so it's gone once the page is. */
+  function resume() {
+    const { left } = S;
+    S.left = null;
+    if (left?.page !== pageAddress()) return false;
+    const same = S.doc.blocks.filter((b) => b.text === left.text && b.words.length > left.w);
+    const b = same.sort((x, y) => Math.abs(x.i - left.i) - Math.abs(y.i - left.i))[0];
+    if (b) seek(b, b.words[left.w][0]);
+    return !!b;
+  }
+
+  /** One short tip at most, and never over a question or a warning. */
+  function showTip(resumed) {
+    if (!S.voice || S.offer || S.state !== "playing" || ui.talking()) return;
+    if (S.fresh) {
+      ui.say("Click any word to jump there, or press Space to pause. The 1× button changes speed and voice.", 12000);
+      S.fresh = false;
+      save();
+    } else if (resumed) ui.say("Carrying on from where you stopped. Click any word to start there instead.", 6000);
+  }
+
   function closeReader() {
     if (!S.open) return;
+    S.left = S.b && !S.stopAt ? { page: pageAddress(), text: S.b.text, i: S.b.i, w: S.w } : null;
     pause();
     finish();
     S.open = false;
@@ -1009,7 +1041,12 @@
       const point = S.menuPoint;
       await openReader();
       if (cmd === "toggle") {
-        if (wasOpen) toggle(); else play();
+        if (wasOpen) toggle();
+        else {
+          const resumed = resume();
+          if (!resumed) play();
+          showTip(resumed);
+        }
       } else if (cmd === "selection") {
         if (!readSelection()) ui.say("Select some text on the page first.");
       } else if (cmd === "here") {
